@@ -18,6 +18,7 @@
 # A first install is report-only. No agent goes through the proxy until its environment says so
 # (`hushproxy env`). uninstall removes all of it, the logs and the certificate key included.
 set -Eeuo pipefail
+umask 022 # what is installed is for every user to read, whatever root's umask is
 trap 'echo "hushproxy-install: failed at line $LINENO: $BASH_COMMAND" >&2' ERR
 
 die() { echo "hushproxy-install: $*" >&2; exit 1; }
@@ -85,7 +86,9 @@ act /opt/hushproxy/venv.new/bin/python -I -m hushproxy hosts
 if [ -d /opt/hushproxy/venv ]; then act mv /opt/hushproxy/venv /opt/hushproxy/venv.old; else act touch /etc/hushproxy/report-only; fi
 act mv /opt/hushproxy/venv.new /opt/hushproxy/venv
 act rm -rf -- /opt/hushproxy/venv.old
-if [ ! -e /etc/hushproxy/exclude ]; then act install -m 0644 "$TMP/deploy/exclude" /etc/hushproxy/exclude; fi
+act touch /etc/hushproxy/exclude
+act chmod 0644 /etc/hushproxy/exclude # the operator may have written it under a stricter umask
+if [ ! -s /etc/hushproxy/exclude ]; then act install -m 0644 "$TMP/deploy/exclude" /etc/hushproxy/exclude; fi
 
 sed "s/@OPERATOR_UID@/$OP_UID/" "$TMP/deploy/hushproxy.service" > "$TMP/hushproxy.service"
 sed "s/@OPERATOR_UID@/$OP_UID/" "$TMP/deploy/hushproxy-loader.service" > "$TMP/hushproxy-loader.service"

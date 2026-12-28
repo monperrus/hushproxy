@@ -73,6 +73,7 @@ the SHA-256 fingerprint of the secret, never to its value.
 ```
 uv venv && uv pip install -e '.[dev]'
 .venv/bin/python -m pytest
+tests/container/run.sh        # the installer, as root in a container (needs docker)
 .venv/bin/ruff check . && .venv/bin/ruff format --check . && .venv/bin/mypy hushproxy
 ```
 
