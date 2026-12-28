@@ -48,7 +48,9 @@ eval "$(hushproxy env)"     # this shell's agents now go through the proxy
 
 Every upload to a listed provider (`hushproxy hosts`): request bodies and WebSocket
 messages, on every path. Model requests are not the only way out: Claude Code's Remote Control uploads the
-conversation separately. Other hosts are tunnelled and never decrypted.
+conversation separately. Other hosts are tunnelled and
+never decrypted, so **a provider missing from the list is not checked**: add yours to `/etc/hushproxy/hosts`, one name
+per line, and restart `hushproxy.service`.
 
 - The exact secret values, also JSON-escaped, URL-encoded, in hex and in base64.
 - Tokens with an unmistakable prefix (`ghp_`, `sk-ant-`, private key blocks...), even unknown ones.

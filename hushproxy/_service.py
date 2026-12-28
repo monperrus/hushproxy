@@ -7,7 +7,7 @@ import os
 import secrets
 from pathlib import Path
 
-from hushproxy._addon import SecretFilter
+from hushproxy._addon import SecretFilter, read_hosts
 from hushproxy._ca import write_private
 from hushproxy._store import SecretStore, listen
 
@@ -48,7 +48,7 @@ def _addons() -> list[object]:
     operator = int(os.environ["HUSHPROXY_OPERATOR_UID"])
     path = Path(os.environ["RUNTIME_DIRECTORY"]) / "secrets.sock"
     return [
-        SecretFilter(store.matcher, log, report_only=report_only),
+        SecretFilter(store.matcher, log, report_only, read_hosts(config / "hosts")),
         Socket(store, path, operator, report_only),
     ]
 

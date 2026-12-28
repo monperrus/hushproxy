@@ -11,6 +11,7 @@
 #   /opt/hushproxy/venv                       the package and its hash-pinned dependencies (wheels only)
 #   /opt/hushproxy/COMMIT                     what is installed
 #   /etc/hushproxy/exclude                    fingerprints of keyring values that are no secrets
+#   /etc/hushproxy/hosts                      providers to check besides the built-in ones
 #   /etc/hushproxy/report-only                while it exists, nothing is changed, only logged
 #   /etc/systemd/system/hushproxy.service     the proxy, as system user hushproxy, on 127.0.0.1:18900
 #   /etc/systemd/user/hushproxy-loader.service  the loader, in the operator's session
@@ -86,8 +87,8 @@ act /opt/hushproxy/venv.new/bin/python -I -m hushproxy hosts
 if [ -d /opt/hushproxy/venv ]; then act mv /opt/hushproxy/venv /opt/hushproxy/venv.old; else act touch /etc/hushproxy/report-only; fi
 act mv /opt/hushproxy/venv.new /opt/hushproxy/venv
 act rm -rf -- /opt/hushproxy/venv.old
-act touch /etc/hushproxy/exclude
-act chmod 0644 /etc/hushproxy/exclude # the operator may have written it under a stricter umask
+act touch /etc/hushproxy/exclude /etc/hushproxy/hosts
+act chmod 0644 /etc/hushproxy/exclude /etc/hushproxy/hosts # the operator may have written them under a stricter umask
 if [ ! -s /etc/hushproxy/exclude ]; then act install -m 0644 "$TMP/deploy/exclude" /etc/hushproxy/exclude; fi
 
 sed "s/@OPERATOR_UID@/$OP_UID/" "$TMP/deploy/hushproxy.service" > "$TMP/hushproxy.service"

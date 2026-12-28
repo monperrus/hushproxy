@@ -9,7 +9,8 @@ import json
 import re
 import time
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Collection
+from pathlib import Path
 from typing import Any, TextIO
 
 from mitmproxy import http
@@ -33,13 +34,33 @@ HOSTS = (
     "api.githubcopilot.com",
     "api.individual.githubcopilot.com",
     "opencode.ai",
+    "generativelanguage.googleapis.com",
+    "router.huggingface.co",
+    "integrate.api.nvidia.com",
 )
+HOST_NAME = re.compile(r"[a-z0-9-]+(\.[a-z0-9-]+)+")
 SESSION_HEADERS = ("x-claude-code-session-id", "session_id", "session-id")
 
 
-def allow_hosts() -> str:
+def read_hosts(path: Path) -> tuple[str, ...]:
+    """The built-in hosts and those of a file: one name per line, `#` starts a comment.
+
+    A line that is no host name is an error: skipped, it would leave a provider unchecked.
+    """
+    hosts = list(HOSTS)
+    if path.exists():
+        for line in path.read_text().splitlines():
+            name = line.split("#")[0].strip().lower()
+            if name and not HOST_NAME.fullmatch(name):
+                raise ValueError(f"{path}: not a host name: {name!r}")
+            if name and name not in hosts:
+                hosts.append(name)
+    return tuple(hosts)
+
+
+def allow_hosts(hosts: Collection[str]) -> str:
     """The regular expression for mitmproxy's --allow-hosts."""
-    return "^(" + "|".join(re.escape(host) for host in HOSTS) + "):443$"
+    return "^(" + "|".join(re.escape(host) for host in hosts) + "):443$"
 
 
 class SecretFilter:
@@ -50,11 +71,16 @@ class SecretFilter:
     """
 
     def __init__(
-        self, matcher: Callable[[], Matcher | None], log: TextIO, report_only: bool = False
+        self,
+        matcher: Callable[[], Matcher | None],
+        log: TextIO,
+        report_only: bool = False,
+        hosts: Collection[str] = HOSTS,
     ) -> None:
         self._matcher = matcher
         self._out = log
         self._report_only = report_only
+        self._hosts = frozenset(hosts)
 
     def _record(self, flow: http.HTTPFlow, event: str, **fields: Any) -> None:
         """One line per event: never a value, a body or a query string."""
@@ -102,7 +128,7 @@ class SecretFilter:
 
     def request(self, flow: http.HTTPFlow) -> None:
         """Check a complete request before it leaves."""
-        if flow.request.pretty_host not in HOSTS:
+        if flow.request.pretty_host not in self._hosts:
             return
         matcher = self._matcher()
         if matcher is None:
@@ -133,7 +159,7 @@ class SecretFilter:
 
     def websocket_message(self, flow: http.HTTPFlow) -> None:
         """Check each message to the provider."""
-        if flow.websocket is None or flow.request.pretty_host not in HOSTS:
+        if flow.websocket is None or flow.request.pretty_host not in self._hosts:
             return
         message = flow.websocket.messages[-1]
         if not message.from_client:

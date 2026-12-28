@@ -19,7 +19,7 @@ from pathlib import Path
 import pytest
 import websockets
 
-from hushproxy._addon import HOSTS, allow_hosts
+from hushproxy._addon import HOSTS, allow_hosts, read_hosts
 from hushproxy._matcher import Matcher, fingerprint
 
 TOKEN = "Zq8vT2mLx9Rw4KpN7sYb"
@@ -29,11 +29,11 @@ MARKER = Matcher([TOKEN], KEY).marker(TOKEN)
 SCRIPT = """
 import hushproxy._addon as addon
 from hushproxy._matcher import Matcher
-addon.HOSTS = ("127.0.0.1",)
 loaded = Matcher([{token!r}], {key!r}) if {loaded} else None
 if {broken}:
     loaded.body = lambda body: 1 / 0
-addons = [addon.SecretFilter(lambda: loaded, open({log!r}, "a"), report_only={report_only})]
+addons = [addon.SecretFilter(lambda: loaded, open({log!r}, "a"),
+    report_only={report_only}, hosts=["127.0.0.1"])]
 """
 
 
@@ -218,13 +218,24 @@ def test_websocket_messages_are_checked(proxy: Proxy) -> None:
     assert json.loads(answer)["echo"] == TOKEN  # only uploads are changed
 
 
+def test_hosts_of_the_file_are_added_and_checked(tmp_path: Path) -> None:
+    file = tmp_path / "hosts"
+    assert read_hosts(file) == HOSTS
+    file.write_text("# mine\nLLM.example.org  # home\n\napi.openai.com\n")
+    assert read_hosts(file) == (*HOSTS, "llm.example.org")
+    for bad in ("https://llm.example.org", "*.example.org", "llm.example.org:8080", "a b"):
+        file.write_text(bad)
+        with pytest.raises(ValueError, match="not a host name"):
+            read_hosts(file)
+
+
 def test_only_the_listed_hosts_are_decrypted() -> None:
     import re
 
     for host in HOSTS:
-        assert re.search(allow_hosts(), f"{host}:443")
+        assert re.search(allow_hosts(HOSTS), f"{host}:443")
     for host in ("github.com:443", "evil-api.openai.com:443", "api.openai.com.evil.org:443"):
-        assert not re.search(allow_hosts(), host)
+        assert not re.search(allow_hosts(HOSTS), host)
 
 
 def test_report_only_lets_unchecked_requests_through(tmp_path: Path, provider: Provider) -> None:

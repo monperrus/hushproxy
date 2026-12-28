@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 
 RUNTIME = Path("/run/hushproxy")
+CONFIGURATION = Path("/etc/hushproxy")
 SYSTEM_CERTIFICATES = Path("/etc/ssl/certs/ca-certificates.crt")
 PORT = 18900
 
@@ -33,11 +34,12 @@ def environment(runtime: Path = RUNTIME, port: int = PORT) -> dict[str, str]:
 def serve(port: int) -> None:
     """Prepare the certificates, then become mitmdump."""
     from hushproxy import _service
-    from hushproxy._addon import HOSTS, allow_hosts
+    from hushproxy._addon import allow_hosts, read_hosts
     from hushproxy._ca import ensure_ca
 
     runtime, state = (Path(os.environ[name]) for name in ("RUNTIME_DIRECTORY", "STATE_DIRECTORY"))
-    certificate = ensure_ca(state, HOSTS)
+    provider_hosts = read_hosts(Path(os.environ["CONFIGURATION_DIRECTORY"]) / "hosts")
+    certificate = ensure_ca(state, provider_hosts)
     for name, content in (
         ("ca.pem", certificate),
         ("bundle.pem", SYSTEM_CERTIFICATES.read_bytes() + b"\n" + certificate),
@@ -55,7 +57,7 @@ def serve(port: int) -> None:
     }
     command = [str(Path(sys.executable).with_name("mitmdump")), "-s", _service.__file__]
     command += ["--listen-host", "127.0.0.1", "--listen-port", str(port)]
-    command += ["--allow-hosts", allow_hosts()]
+    command += ["--allow-hosts", allow_hosts(provider_hosts)]
     for option, value in options.items():
         command += ["--set", f"{option}={value}"]
     os.execv(command[0], command)
@@ -93,9 +95,10 @@ def main(argv: list[str] | None = None) -> int:
             for name, value in variables.items():
                 print(f"export {name}={shlex.quote(value)}")
     else:
-        from hushproxy._addon import HOSTS
+        from hushproxy._addon import read_hosts
 
-        print(json.dumps(HOSTS) if args.json else "\n".join(HOSTS))
+        names = read_hosts(CONFIGURATION / "hosts")
+        print(json.dumps(names) if args.json else "\n".join(names))
     return 0
 
 
