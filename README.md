@@ -57,6 +57,7 @@ Root names the one service that may ask, then switches it on here:
 
 ```
 printf '\n[recogniser]\nunit = "hushproxy-matcher.service"\n' | sudo tee -a /etc/unambient/unambient.toml
+sudo chmod 644 /etc/unambient/unambient.toml   # unambientd is not root, and your umask may be strict
 sudo systemctl restart unambientd
 sudo touch /etc/hushproxy/openbao && sudo systemctl restart hushproxy
 hushproxy status            # openbao: 7 recognised, 2 too weak
