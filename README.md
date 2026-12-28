@@ -12,7 +12,8 @@ report-only mode.
 ## How it works
 
 ```
-keyring ──> loader (your session) ──add only────> matcher (secrets, no network)
+keyring ──> loader (your session) ──add only──┐
+OpenBao ──> unambient ────────────hashes only─┴─> matcher (secrets, no network)
                                                      ^ │
                                               upload │ v cleaned upload
 agent, with HTTPS_PROXY ────────────────────────> proxy (network, no secrets) ──> model provider
@@ -27,6 +28,8 @@ agent, with HTTPS_PROXY ──────────────────�
   KeePassXC). It hands over all values at once, then again at each change of the keyring, within a second.
 - **The loader's socket only adds.** No request returns, removes or excludes a value, so an agent can neither read the
   secrets there nor switch the protection off. Exclusions are in `/etc/hushproxy/exclude`, which only root writes.
+- **OpenBao** is optional, through [unambient](https://github.com/monperrus/unambient). The matcher never gets those
+  secrets, only salted hashes that let it recognise them in a text. See below.
 - **Nothing is written to disk**: the matcher holds the values in memory, without swap or core dump. After a restart,
   uploads are refused until the loader has handed over a complete set. A locked keyring is not a complete set.
 
@@ -47,6 +50,25 @@ eval "$(hushproxy env)"     # this shell's agents now go through the proxy
 ```
 
 `uninstall` instead of `install` removes everything.
+
+## The secrets of OpenBao
+
+Root names the one service that may ask, then switches it on here:
+
+```
+printf '\n[recogniser]\nunit = "hushproxy-matcher.service"\n' | sudo tee -a /etc/unambient/unambient.toml
+sudo systemctl restart unambientd
+sudo touch /etc/hushproxy/openbao && sudo systemctl restart hushproxy
+hushproxy status            # openbao: 7 recognised, 2 too weak
+```
+
+- New items are recognised within seconds, and so are the old versions that OpenBao keeps.
+- For each form of a secret (plain, URL-encoded, base64...), the matcher holds its length, a fast hash of 8 bytes, which
+  finds candidates, and scrypt of the whole, which confirms them.
+- Whoever breaks into the matcher learns in effect 8 characters of each of these secrets and can test guesses of the
+  rest. That is useless against a generated value and fatal to a password someone chose, so values under 20
+  characters, or that do not look generated, are left out: they are **too weak, and not protected**.
+- The log names such a secret `openbao:` and 12 hex digits: `printf %s SERVICE/NAME | sha256sum`.
 
 ## What it checks
 
@@ -72,7 +94,7 @@ the SHA-256 fingerprint of the secret, never to its value.
 - An agent that ignores `HTTPS_PROXY`, or that transforms a secret on purpose (reversed, split, encrypted).
 - A secret split over two strings, or inside a compressed file (a PDF, a zip) or an image.
 - Secrets under 8 characters.
-- Secrets that are not in the keyring: in a file, or in another store such as OpenBao.
+- Secrets that are not in the keyring: in a file, or in OpenBao when it is off or they are too weak.
 - A secret inside a signed thinking block: the provider wrote that block, and refuses it when edited. It is logged.
 
 ## Development

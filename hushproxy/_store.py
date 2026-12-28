@@ -17,19 +17,23 @@ from typing import Any
 
 from hushproxy._loader import check_values
 from hushproxy._matcher import Matcher
+from hushproxy._recogniser import Recogniser
 
 MAX_REQUEST = 32 << 20
 MAX_SECRETS = 20_000
 
 
 class SecretStore:
-    """Builds a new matcher when a value is added. No matcher until a loader sent a complete set."""
+    """Builds a new matcher when a value is added. No matcher until a loader sent a complete set,
+    and, with `openbao`, the broker told how to recognise its items."""
 
-    def __init__(self, key: bytes, excluded: Iterable[str] = ()) -> None:
+    def __init__(self, key: bytes, excluded: Iterable[str] = (), openbao: bool = False) -> None:
         self._key = key
         self._excluded = frozenset(excluded)
         self._values: set[str] = set()
         self._complete = False
+        self._openbao = openbao
+        self._recogniser: Recogniser | None = None
         self._matcher = Matcher([], key)
 
     def add(self, values: list[str], complete: bool) -> None:
@@ -39,18 +43,30 @@ class SecretStore:
             raise ValueError(f"more than {MAX_SECRETS} secrets")
         if len(merged) > len(self._values):
             self._matcher = Matcher(merged, self._key, self._excluded)
+            self._matcher.recogniser = self._recogniser
             self._values = merged
         if complete and self._matcher.known:
             self._complete = True
 
+    def recognise(self, recogniser: Recogniser) -> None:
+        """Replace what is known of the broker's items."""
+        self._recogniser = self._matcher.recogniser = recogniser
+
+    def _loaded(self) -> bool:
+        return self._complete and not (self._openbao and self._recogniser is None)
+
     def matcher(self) -> Matcher | None:
         """The matcher of the moment, or None while nothing can be checked."""
-        return self._matcher if self._complete else None
+        return self._matcher if self._loaded() else None
 
     def status(self) -> dict[str, Any]:
         """Counts only."""
+        recogniser = self._recogniser
+        openbao = recogniser and {"recognised": recogniser.items, "too_weak": recogniser.too_weak}
         return {
-            "loaded": self._complete,
+            "loaded": self._loaded(),
+            "keyring": self._complete,
+            **({"openbao": openbao} if self._openbao else {}),
             "known": self._matcher.known,
             "too_short": self._matcher.skipped_short,
         }

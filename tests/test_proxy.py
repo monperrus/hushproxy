@@ -103,7 +103,7 @@ class Proxy:
         command = [str(Path(sys.executable).with_name("mitmdump")), "-q", "-s", str(script)]
         command += ["--listen-host", "127.0.0.1", "--listen-port", str(self.port)]
         self.process = subprocess.Popen([*command, "--set", f"confdir={tmp}"])
-        for _ in range(200):
+        for _ in range(800):
             with socket.socket() as s:
                 if s.connect_ex(("127.0.0.1", self.port)) == 0:
                     return

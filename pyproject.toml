@@ -9,7 +9,7 @@ description = "A local proxy that replaces known secrets in what coding agents u
 readme = "README.md"
 requires-python = ">=3.14"
 license = "MIT"
-dependencies = ["cryptography", "jeepney>=0.9", "mitmproxy>=12", "pyahocorasick>=2.2"]
+dependencies = ["cryptography", "jeepney>=0.9", "mitmproxy>=12", "numpy>=2", "pyahocorasick>=2.2"]
 
 [project.optional-dependencies]
 dev = ["pytest", "pytest-cov", "mypy", "ruff", "websockets"]

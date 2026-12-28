@@ -128,6 +128,11 @@ def _status(path: str, as_json: bool) -> int:
         print(f"down: {answer['error']}")
     else:
         mode = "report only" if answer.get("report_only") else "replacing"
-        state = "loaded" if answer["loaded"] else "waiting for the loader"
+        openbao = answer.get("openbao", {})
+        missing = [] if answer["keyring"] else ["the loader"]
+        missing += [] if openbao is not None else ["unambient"]
+        state = f"waiting for {' and '.join(missing)}" if missing else "loaded"
         print(f"{state}, {mode}: {answer['known']} secrets, {answer['too_short']} too short")
+        if openbao:
+            print(f"openbao: {openbao['recognised']} recognised, {openbao['too_weak']} too weak")
     return 0 if answer["loaded"] else 1

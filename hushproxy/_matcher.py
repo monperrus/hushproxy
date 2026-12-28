@@ -20,6 +20,8 @@ from urllib.parse import quote, quote_plus
 
 import ahocorasick
 
+from hushproxy._recogniser import Recogniser
+
 MIN_LENGTH = 8
 MIN_LINE_LENGTH = 16
 SEPARATOR = "\x00"
@@ -112,7 +114,8 @@ def _forms(value: str) -> Iterator[str]:
 
 @dataclass
 class Findings:
-    """Replacements by ledger fingerprint, and the secrets left alone in signed blocks."""
+    """Replacements by ledger fingerprint, or `openbao:` and the id of an item that is not known but
+    recognised; and the secrets left alone in signed blocks."""
 
     replaced: Counter[str] = field(default_factory=Counter)
     signed: Counter[str] = field(default_factory=Counter)
@@ -122,11 +125,16 @@ class Matcher:
     """Replaces the given secrets. A value always gets the same marker, made with the local key."""
 
     def __init__(
-        self, secrets: Iterable[str], key: bytes, excluded: Iterable[str] = (), formats: bool = True
+        self,
+        secrets: Iterable[str],
+        key: bytes,
+        excluded: Iterable[str] = (),
+        formats: bool = True,
     ) -> None:
         if len(key) < 16:
             raise ValueError("the marker key needs at least 16 bytes")
         self._key = key
+        self.recogniser: Recogniser | None = None
         skip = frozenset(excluded)
         words: dict[str, tuple[str, bool]] = {}
         self.known = 0
@@ -166,12 +174,22 @@ class Matcher:
         digest = hmac.new(self._key, value.encode("utf-8", "surrogatepass"), hashlib.sha256)
         return f"[REDACTED:{digest.hexdigest()[:12]}]"
 
-    def _spans(self, text: str) -> list[tuple[int, int, str]]:
+    def _recognised(self, text: str) -> dict[str, str]:
+        """The secrets in the text that are not known but recognised, each with its label."""
+        if self.recogniser is None:
+            return {}
+        return {form: f"openbao:{item}" for form, item in self.recogniser.find(text).items()}
+
+    def _spans(self, text: str, recognised: dict[str, str]) -> list[tuple[int, int, str]]:
         """The non-overlapping matches, the longest first where several start together."""
-        if not len(self._automaton):
-            return []
         found: list[tuple[int, int, str]] = []
-        for last, (length, value, alone) in self._automaton.iter(text):
+        for form, label in recognised.items():
+            start = text.find(form)
+            while start >= 0:
+                found.append((start, start + len(form), label))
+                start = text.find(form, start + 1)
+        known = self._automaton.iter(text) if len(self._automaton) else ()
+        for last, (length, value, alone) in known:
             start, end = last - length + 1, last + 1
             if value is None:
                 match = FORMATS[text[start:end]].match(text, start)
@@ -196,13 +214,14 @@ class Matcher:
             merged.append((start, end, value))
         return merged
 
-    def text(self, text: str, counts: Counter[str]) -> str:
+    def text(self, text: str, counts: Counter[str], recognised: dict[str, str]) -> str:
         """Replace the secrets of a text and count them."""
+        labels = set(recognised.values())
         out: list[str] = []
         position = 0
-        for start, end, value in self._spans(text):
+        for start, end, value in self._spans(text, recognised):
             out += [text[position:start], self.marker(value)]
-            counts[fingerprint(value)] += 1
+            counts[value if value in labels else fingerprint(value)] += 1
             position = end
         if not out:
             return text
@@ -218,40 +237,42 @@ class Matcher:
             document = json.loads(body)
         except ValueError, RecursionError:
             text = body.decode("utf-8", "surrogateescape")
-            cleaned = self.text(text, findings.replaced)
+            cleaned = self.text(text, findings.replaced, self._recognised(text))
             if not findings.replaced:
                 return body, findings
             return cleaned.encode("utf-8", "surrogateescape"), findings
         strings: list[str] = []
         _collect(document, strings)
-        if not self._spans(SEPARATOR.join(strings)):
+        joined = SEPARATOR.join(strings)
+        recognised = self._recognised(joined)
+        if not self._spans(joined, recognised):
             return body, findings
-        cleaned_document = self._walk(document, findings)
+        cleaned_document = self._walk(document, findings, recognised)
         if not findings.replaced:
             return body, findings
         return json.dumps(cleaned_document, separators=(",", ":")).encode(), findings
 
-    def _report_signed(self, node: Any, findings: Findings) -> None:
+    def _report_signed(self, node: Any, findings: Findings, recognised: dict[str, str]) -> None:
         strings: list[str] = []
         _collect(node, strings)
-        self.text(SEPARATOR.join(strings), findings.signed)
+        self.text(SEPARATOR.join(strings), findings.signed, recognised)
 
-    def _walk(self, node: Any, findings: Findings) -> Any:
+    def _walk(self, node: Any, findings: Findings, recognised: dict[str, str]) -> Any:
         if isinstance(node, str):
-            return self.text(node, findings.replaced)
+            return self.text(node, findings.replaced, recognised)
         if isinstance(node, list):
-            return [self._walk(item, findings) for item in node]
+            return [self._walk(item, findings, recognised) for item in node]
         if isinstance(node, dict):
             if _is_signed(node):
-                self._report_signed(node, findings)
+                self._report_signed(node, findings, recognised)
                 return node
             cleaned: dict[str, Any] = {}
             for name, value in node.items():
                 if name in OPAQUE_KEYS and isinstance(value, str):
-                    self._report_signed(value, findings)
+                    self._report_signed(value, findings, recognised)
                 else:
-                    value = self._walk(value, findings)
-                cleaned[self.text(name, findings.replaced)] = value
+                    value = self._walk(value, findings, recognised)
+                cleaned[self.text(name, findings.replaced, recognised)] = value
             return cleaned
         return node
 
