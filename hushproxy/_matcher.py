@@ -66,7 +66,7 @@ ESCAPE_BEFORE = re.compile(
 
 
 def fingerprint(value: str) -> str:
-    """The identifier in the leak ledger. Local only: a short secret can be guessed from it."""
+    """The identifier used in the local log. Local only: a short secret can be guessed from it."""
     return hashlib.sha256(value.encode("utf-8", "surrogatepass")).hexdigest()[:12]
 
 
