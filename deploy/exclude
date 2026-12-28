@@ -1,0 +1,2 @@
+# Keyring values that are no secrets (a user name stored as a password...), so they are not replaced.
+# One fingerprint per line, as in /var/log/hushproxy/events.jsonl. Restart hushproxy.service after a change.

@@ -1,0 +1,14 @@
+# In the operator's session: hands the keyring's secrets to the proxy.
+[Unit]
+Description=hushproxy loader: keyring to proxy
+ConditionUser=@OPERATOR_UID@
+
+[Service]
+ExecStart=/opt/hushproxy/venv/bin/python -I -m hushproxy load
+Restart=always
+RestartSec=2
+LimitCORE=0
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

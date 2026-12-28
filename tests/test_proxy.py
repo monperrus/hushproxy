@@ -225,3 +225,13 @@ def test_only_the_listed_hosts_are_decrypted() -> None:
         assert re.search(allow_hosts(), f"{host}:443")
     for host in ("github.com:443", "evil-api.openai.com:443", "api.openai.com.evil.org:443"):
         assert not re.search(allow_hosts(), host)
+
+
+def test_report_only_lets_unchecked_requests_through(tmp_path: Path, provider: Provider) -> None:
+    proxy = Proxy(tmp_path, loaded=False, report_only=True)
+    try:
+        status, _, _ = proxy.post(provider, b"{}")
+    finally:
+        proxy.stop()
+    assert status == 200 and len(provider.received) == 1
+    assert [e["event"] for e in proxy.events()] == ["would_refuse"]

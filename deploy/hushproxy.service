@@ -1,0 +1,43 @@
+# The proxy. It holds the secrets in memory only: no core dump, no swap.
+[Unit]
+Description=hushproxy: replace known secrets in what agents upload to model providers
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=hushproxy
+Group=hushproxy
+Environment=HUSHPROXY_OPERATOR_UID=@OPERATOR_UID@
+ExecStart=/opt/hushproxy/venv/bin/python -I -m hushproxy serve
+Restart=always
+RestartSec=1
+RuntimeDirectory=hushproxy
+RuntimeDirectoryMode=0755
+# agents started during a restart still find the certificates
+RuntimeDirectoryPreserve=yes
+StateDirectory=hushproxy
+StateDirectoryMode=0700
+LogsDirectory=hushproxy
+LogsDirectoryMode=0755
+ConfigurationDirectory=hushproxy
+UMask=0022
+LimitCORE=0
+MemorySwapMax=0
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectProc=invisible
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target

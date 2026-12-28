@@ -9,7 +9,7 @@ description = "A local proxy that replaces known secrets in what coding agents u
 readme = "README.md"
 requires-python = ">=3.14"
 license = "MIT"
-dependencies = ["mitmproxy>=12", "pyahocorasick>=2.2"]
+dependencies = ["cryptography", "jeepney>=0.9", "mitmproxy>=12", "pyahocorasick>=2.2"]
 
 [project.optional-dependencies]
 dev = ["pytest", "pytest-cov", "mypy", "ruff", "websockets"]
@@ -30,7 +30,7 @@ select = ["E", "F", "I", "UP", "B"]
 strict = true
 
 [[tool.mypy.overrides]]
-module = ["ahocorasick.*"]
+module = ["ahocorasick.*", "jeepney.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

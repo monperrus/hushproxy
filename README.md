@@ -6,12 +6,47 @@ An agent that runs `grep` or reads a configuration file sends the output to a mo
 it. This proxy sits on the same machine, knows the secret values, and replaces each one with a marker such as
 `[REDACTED:3f9c1b7a2e4d]` before the request leaves.
 
-**Status: the matcher and the mitmproxy add-on work and are tested. There is no loader for the secrets and no
-installer yet, so it cannot protect real sessions.**
+**Status: young.** It has run with Claude Code (Remote Control included) and Codex on one Linux machine. Start in
+report-only mode.
+
+## How it works
+
+```
+keyring ──> loader (your session) ──socket, add only──> proxy (its own user) ──> model provider
+                                                          ^
+agent, with HTTPS_PROXY ──────────────────────────────────┘
+```
+
+- **The proxy** is mitmproxy with an add-on, running as system user `hushproxy`. Agents trust its certificate, so
+  the key must be out of their reach. That certificate is limited to the listed hosts.
+- **The loader** runs in your session, the only place that can read the keyring (Secret Service: GNOME Keyring, oo7,
+  KeePassXC). It hands over all values at once, then again at each change of the keyring, within a second.
+- **The socket only adds.** No request returns, removes or excludes a value, so an agent can neither read the secrets
+  there nor switch the protection off. Exclusions are in `/etc/hushproxy/exclude`, which only root writes.
+- **Nothing is written to disk**: the proxy holds the values in memory, without swap or core dump. After a restart
+  it refuses requests until the loader has handed over a complete set. A locked keyring is not a complete set.
+
+## Install
+
+Needs systemd and Python 3.14. As root, from a commit you have read:
+
+```
+sudo bash -c "$(git show SHA:deploy/install.sh)" hushproxy install --checkout "$PWD" --commit SHA --operator "$USER"
+```
+
+Add `--dry-run` to see what it would do. A first install is report-only: it logs to `/var/log/hushproxy/events.jsonl`
+and changes nothing. To start replacing, remove `/etc/hushproxy/report-only` and restart `hushproxy.service`.
+
+```
+hushproxy status            # loaded, report only: 330 secrets, 16 too short
+eval "$(hushproxy env)"     # this shell's agents now go through the proxy
+```
+
+`uninstall` instead of `install` removes everything.
 
 ## What it checks
 
-Every upload to a listed provider (`HOSTS` in `hushproxy/_addon.py`): request bodies and WebSocket
+Every upload to a listed provider (`hushproxy hosts`): request bodies and WebSocket
 messages, on every path. Model requests are not the only way out: Claude Code's Remote Control uploads the
 conversation separately. Other hosts are tunnelled and never decrypted.
 

@@ -1,7 +1,5 @@
 """The mitmproxy add-on: rewrites uploads to the providers, and refuses what it cannot check.
 
-    mitmdump -s hushproxy/_addon.py --allow-hosts "$(hushproxy hosts)"
-
 Hosts outside HOSTS are tunnelled by `--allow-hosts`, never decrypted.
 """
 
@@ -48,7 +46,7 @@ class SecretFilter:
     """Applies the matcher of the moment to every upload.
 
     `matcher` returns None while no secrets are loaded: then nothing is let through.
-    In report-only mode, secrets are logged and the upload leaves unchanged.
+    In report-only mode every upload leaves unchanged, and what would have happened is logged.
     """
 
     def __init__(
@@ -86,6 +84,9 @@ class SecretFilter:
                 self._record(flow, name, fingerprints=_plain(counts))
 
     def _refuse(self, flow: http.HTTPFlow, status: int, reason: str) -> None:
+        if self._report_only:
+            self._record(flow, "would_refuse", reason=reason)
+            return
         self._record(flow, "refused", reason=reason)
         error = {"type": "invalid_request_error", "message": f"hushproxy: {reason}"}
         flow.response = http.Response.make(
@@ -93,6 +94,11 @@ class SecretFilter:
             json.dumps({"type": "error", "error": error}),
             {"content-type": "application/json"},
         )
+
+    def _drop(self, flow: http.HTTPFlow, reason: str) -> None:
+        self._record(flow, "would_refuse" if self._report_only else "refused", reason=reason)
+        if flow.websocket is not None and not self._report_only:
+            flow.websocket.messages[-1].drop()  # type: ignore[no-untyped-call]
 
     def request(self, flow: http.HTTPFlow) -> None:
         """Check a complete request before it leaves."""
@@ -134,14 +140,12 @@ class SecretFilter:
             return
         matcher = self._matcher()
         if matcher is None:
-            self._record(flow, "refused", reason="no secrets are loaded")
-            message.drop()  # type: ignore[no-untyped-call]
+            self._drop(flow, "no secrets are loaded")
             return
         try:
             cleaned, findings = matcher.body(message.content)
         except Exception as error:
-            self._record(flow, "refused", reason=f"the check failed ({type(error).__name__})")
-            message.drop()  # type: ignore[no-untyped-call]
+            self._drop(flow, f"the check failed ({type(error).__name__})")
             return
         self._record_findings(flow, findings)
         if findings.replaced and not self._report_only:
