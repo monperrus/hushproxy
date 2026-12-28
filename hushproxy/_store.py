@@ -1,8 +1,8 @@
-"""The secrets the proxy holds, in memory only, and the socket that receives them.
+"""The secrets the matcher holds, in memory only, and the socket that receives them.
 
 The socket only adds: no request returns, removes or replaces a value. So a program of the
 operator's account can neither read the secrets here nor switch the protection off. A rotated secret
-stays known until the proxy restarts, which is wanted: old transcripts still hold it.
+stays known until the matcher restarts, which is wanted: old transcripts still hold it.
 """
 
 from __future__ import annotations
@@ -20,43 +20,57 @@ from hushproxy._matcher import Matcher
 
 MAX_REQUEST = 32 << 20
 MAX_SECRETS = 20_000
+SOURCES = ("keyring", "openbao")
 
 
 class SecretStore:
-    """Builds a new matcher when a value is added. No matcher until a loader sent a complete set."""
+    """Builds a new matcher when a value is added. No matcher until all sources are complete."""
 
-    def __init__(self, key: bytes, excluded: Iterable[str] = ()) -> None:
+    def __init__(
+        self, key: bytes, excluded: Iterable[str] = (), sources: Iterable[str] = ("keyring",)
+    ) -> None:
         self._key = key
         self._excluded = frozenset(excluded)
         self._values: set[str] = set()
-        self._complete = False
+        self._sent: dict[str, set[str]] = {source: set() for source in sources}
+        self._complete: set[str] = set()
         self._matcher = Matcher([], key)
 
-    def add(self, values: list[str], complete: bool) -> None:
-        """Learn new values. `complete`: the whole keyring has now been sent."""
+    def add(self, values: list[str], complete: bool, source: str = "keyring") -> None:
+        """Learn new values. `complete`: this source has sent all it has (never nothing)."""
         merged = self._values.union(values)
         if len(merged) > MAX_SECRETS:
             raise ValueError(f"more than {MAX_SECRETS} secrets")
         if len(merged) > len(self._values):
             self._matcher = Matcher(merged, self._key, self._excluded)
             self._values = merged
-        if complete and self._matcher.known:
-            self._complete = True
+        if source in self._sent:
+            self._sent[source].update(values)
+            if complete and self._sent[source]:
+                self._complete.add(source)
 
     def matcher(self) -> Matcher | None:
         """The matcher of the moment, or None while nothing can be checked."""
-        return self._matcher if self._complete else None
+        return self._matcher if self._loaded() else None
+
+    def _loaded(self) -> bool:
+        return self._complete == set(self._sent)
 
     def status(self) -> dict[str, Any]:
         """Counts only."""
         return {
-            "loaded": self._complete,
+            "loaded": self._loaded(),
+            "sources": {
+                source: len(values) if source in self._complete else None
+                for source, values in self._sent.items()
+            },
             "known": self._matcher.known,
             "too_short": self._matcher.skipped_short,
         }
 
 
-def _peer_uid(writer: asyncio.StreamWriter) -> int:
+def peer_uid(writer: asyncio.StreamWriter) -> int:
+    """The user at the other end of a Unix socket, as the kernel says."""
     peer = writer.get_extra_info("socket")
     size = struct.calcsize("3i")
     _, uid, _ = struct.unpack("3i", peer.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, size))
@@ -70,7 +84,7 @@ async def listen(
 
     async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         try:
-            if _peer_uid(writer) != operator:
+            if peer_uid(writer) != operator:
                 writer.write(b'{"error": "only the operator may connect"}\n')
                 return
             while line := await reader.readline():

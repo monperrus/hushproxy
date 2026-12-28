@@ -1,13 +1,12 @@
-# The proxy. It holds the secrets in memory only: no core dump, no swap.
+# The proxy: network and certificate key. The secrets are in hushproxy-matcher.service.
 [Unit]
 Description=hushproxy: replace known secrets in what agents upload to model providers
-After=network-online.target
-Wants=network-online.target
+After=network-online.target hushproxy-matcher.service
+Wants=network-online.target hushproxy-matcher.service
 
 [Service]
 User=hushproxy
 Group=hushproxy
-Environment=HUSHPROXY_OPERATOR_UID=@OPERATOR_UID@
 ExecStart=/opt/hushproxy/venv/bin/python -I -m hushproxy serve
 Restart=always
 RestartSec=1

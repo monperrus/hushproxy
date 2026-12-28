@@ -12,8 +12,10 @@
 #   /opt/hushproxy/COMMIT                     what is installed
 #   /etc/hushproxy/exclude                    fingerprints of keyring values that are no secrets
 #   /etc/hushproxy/hosts                      providers to check besides the built-in ones
+#   /etc/hushproxy/sources                    where the secrets come from: keyring, openbao
 #   /etc/hushproxy/report-only                while it exists, nothing is changed, only logged
 #   /etc/systemd/system/hushproxy.service     the proxy, as system user hushproxy, on 127.0.0.1:18900
+#   /etc/systemd/system/hushproxy-matcher.service  the holder of the secrets: another user, no network
 #   /etc/systemd/user/hushproxy-loader.service  the loader, in the operator's session
 #   /usr/local/bin/hushproxy                  the command line
 # A first install is report-only. No agent goes through the proxy until its environment says so
@@ -47,15 +49,20 @@ act() {
 OP_UID=$(id -u "$OP")
 PYTHON=/usr/bin/python3.14
 UNIT=/etc/systemd/system/hushproxy.service
+MATCHER_UNIT=/etc/systemd/system/hushproxy-matcher.service
 USER_UNIT=/etc/systemd/user/hushproxy-loader.service
 
 if [ "$ACTION" = uninstall ]; then
   if [ -e "$USER_UNIT" ]; then act systemctl --user -M "$OP@" disable --now hushproxy-loader.service; fi
   if [ -e "$UNIT" ]; then act systemctl disable --now hushproxy.service; fi
-  act rm -f -- "$UNIT" "$USER_UNIT" /usr/local/bin/hushproxy
-  act rm -rf -- /opt/hushproxy /etc/hushproxy /var/lib/hushproxy /var/log/hushproxy /run/hushproxy
+  if [ -e "$MATCHER_UNIT" ]; then act systemctl disable --now hushproxy-matcher.service; fi
+  act rm -f -- "$UNIT" "$MATCHER_UNIT" "$USER_UNIT" /usr/local/bin/hushproxy
+  act rm -rf -- /opt/hushproxy /etc/hushproxy /var/lib/hushproxy /var/log/hushproxy /run/hushproxy \
+    /var/lib/hushproxy-matcher /run/hushproxy-matcher
   act systemctl daemon-reload
-  if id hushproxy >/dev/null 2>&1; then act userdel hushproxy; fi
+  for name in hushproxy hushproxy-matcher; do
+    if id "$name" >/dev/null 2>&1; then act userdel "$name"; fi
+  done
   echo "removed. Agents whose environment still names the proxy cannot connect: undo that too."
   exit 0
 fi
@@ -70,9 +77,11 @@ trap 'rm -rf -- "$TMP"' EXIT
 runuser -u "$OP" -- git -C "$CHECKOUT" archive "$SHA" hushproxy deploy | tar -x --no-same-owner -C "$TMP"
 [ -e "$TMP/deploy/requirements.lock" ] || die "$SHA has no deploy/requirements.lock"
 
-if ! id hushproxy >/dev/null 2>&1; then
-  act useradd --system --user-group --home-dir /var/lib/hushproxy --no-create-home --shell /usr/sbin/nologin hushproxy
-fi
+for name in hushproxy hushproxy-matcher; do
+  if ! id "$name" >/dev/null 2>&1; then
+    act useradd --system --user-group --home-dir "/var/lib/$name" --no-create-home --shell /usr/sbin/nologin "$name"
+  fi
+done
 
 # the new environment is complete before it replaces the old one
 act install -d -o root -g root -m 0755 /opt/hushproxy /etc/hushproxy
@@ -87,21 +96,27 @@ act /opt/hushproxy/venv.new/bin/python -I -m hushproxy hosts
 if [ -d /opt/hushproxy/venv ]; then act mv /opt/hushproxy/venv /opt/hushproxy/venv.old; else act touch /etc/hushproxy/report-only; fi
 act mv /opt/hushproxy/venv.new /opt/hushproxy/venv
 act rm -rf -- /opt/hushproxy/venv.old
-act touch /etc/hushproxy/exclude /etc/hushproxy/hosts
-act chmod 0644 /etc/hushproxy/exclude /etc/hushproxy/hosts # the operator may have written them under a stricter umask
+act touch /etc/hushproxy/exclude /etc/hushproxy/hosts /etc/hushproxy/sources
+act chmod 0644 /etc/hushproxy/exclude /etc/hushproxy/hosts /etc/hushproxy/sources # the operator may have written them under a stricter umask
 if [ ! -s /etc/hushproxy/exclude ]; then act install -m 0644 "$TMP/deploy/exclude" /etc/hushproxy/exclude; fi
 
-sed "s/@OPERATOR_UID@/$OP_UID/" "$TMP/deploy/hushproxy.service" > "$TMP/hushproxy.service"
+if [ ! -s /etc/hushproxy/sources ]; then act install -m 0644 "$TMP/deploy/sources" /etc/hushproxy/sources; fi
+# until 2026-12-28 the proxy held the secrets and this key itself
+act rm -f -- /var/lib/hushproxy/marker.key
+
+PROXY_UID=$(id -u hushproxy 2>/dev/null || echo "none yet")
+sed -e "s/@OPERATOR_UID@/$OP_UID/" -e "s/@PROXY_UID@/$PROXY_UID/" "$TMP/deploy/hushproxy-matcher.service" > "$TMP/matcher.service"
 sed "s/@OPERATOR_UID@/$OP_UID/" "$TMP/deploy/hushproxy-loader.service" > "$TMP/hushproxy-loader.service"
 printf '#!/bin/sh\nexec /opt/hushproxy/venv/bin/python -I -m hushproxy "$@"\n' > "$TMP/hushproxy.sh"
 echo "$SHA" > "$TMP/COMMIT"
-act install -m 0644 "$TMP/hushproxy.service" "$UNIT"
+act install -m 0644 "$TMP/deploy/hushproxy.service" "$UNIT"
+act install -m 0644 "$TMP/matcher.service" "$MATCHER_UNIT"
 act install -m 0644 "$TMP/hushproxy-loader.service" "$USER_UNIT"
 act install -m 0755 "$TMP/hushproxy.sh" /usr/local/bin/hushproxy
 act install -m 0644 "$TMP/COMMIT" /opt/hushproxy/COMMIT
 act systemctl daemon-reload
-act systemctl enable hushproxy.service
-act systemctl restart hushproxy.service
+act systemctl enable hushproxy.service hushproxy-matcher.service
+act systemctl restart hushproxy-matcher.service hushproxy.service
 act systemctl --user -M "$OP@" daemon-reload
 act systemctl --user -M "$OP@" enable hushproxy-loader.service
 act systemctl --user -M "$OP@" restart hushproxy-loader.service
@@ -116,4 +131,4 @@ for _ in $(seq 30); do
   sleep 1
 done
 cat "$TMP/status"
-die "the proxy has no secrets after 30 s: journalctl -u hushproxy; journalctl --user -u hushproxy-loader"
+die "the matcher has not all secrets after 30 s: journalctl -u hushproxy-matcher; journalctl --user -u hushproxy-loader"

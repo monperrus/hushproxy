@@ -28,11 +28,14 @@ MARKER = Matcher([TOKEN], KEY).marker(TOKEN)
 
 SCRIPT = """
 import hushproxy._addon as addon
+from hushproxy._check import NotLoaded
 from hushproxy._matcher import Matcher
-loaded = Matcher([{token!r}], {key!r}) if {loaded} else None
-if {broken}:
-    loaded.body = lambda body: 1 / 0
-addons = [addon.SecretFilter(lambda: loaded, open({log!r}, "a"),
+matcher = Matcher([{token!r}], {key!r})
+async def check(body):
+    if not {loaded}:
+        raise NotLoaded
+    return 1 / 0 if {broken} else matcher.body(body)
+addons = [addon.SecretFilter(check, open({log!r}, "a"),
     report_only={report_only}, hosts=["127.0.0.1"])]
 """
 

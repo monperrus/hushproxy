@@ -9,13 +9,15 @@ import json
 import re
 import time
 from collections import Counter
-from collections.abc import Callable, Collection
+from collections.abc import Awaitable, Callable, Collection
 from pathlib import Path
 from typing import Any, TextIO
 
 from mitmproxy import http
+from mitmproxy.websocket import WebSocketMessage
 
-from hushproxy._matcher import Findings, Matcher
+from hushproxy._check import CheckFailed, NotLoaded
+from hushproxy._matcher import Findings
 
 # the model providers, and where their harnesses send telemetry
 HOSTS = (
@@ -39,6 +41,7 @@ HOSTS = (
     "integrate.api.nvidia.com",
 )
 HOST_NAME = re.compile(r"[a-z0-9-]+(\.[a-z0-9-]+)+")
+NOT_LOADED = "no secrets are loaded, so nothing can be checked"
 SESSION_HEADERS = ("x-claude-code-session-id", "session_id", "session-id")
 
 
@@ -64,20 +67,19 @@ def allow_hosts(hosts: Collection[str]) -> str:
 
 
 class SecretFilter:
-    """Applies the matcher of the moment to every upload.
+    """Has every upload checked. One that `check` could not check does not leave.
 
-    `matcher` returns None while no secrets are loaded: then nothing is let through.
     In report-only mode every upload leaves unchanged, and what would have happened is logged.
     """
 
     def __init__(
         self,
-        matcher: Callable[[], Matcher | None],
+        check: Callable[[bytes], Awaitable[tuple[bytes, Findings]]],
         log: TextIO,
         report_only: bool = False,
         hosts: Collection[str] = HOSTS,
     ) -> None:
-        self._matcher = matcher
+        self._check = check
         self._out = log
         self._report_only = report_only
         self._hosts = frozenset(hosts)
@@ -121,20 +123,14 @@ class SecretFilter:
             {"content-type": "application/json"},
         )
 
-    def _drop(self, flow: http.HTTPFlow, reason: str) -> None:
+    def _drop(self, flow: http.HTTPFlow, message: WebSocketMessage, reason: str) -> None:
         self._record(flow, "would_refuse" if self._report_only else "refused", reason=reason)
-        if flow.websocket is not None and not self._report_only:
-            flow.websocket.messages[-1].drop()  # type: ignore[no-untyped-call]
+        if not self._report_only:
+            message.drop()  # type: ignore[no-untyped-call]
 
-    def request(self, flow: http.HTTPFlow) -> None:
+    async def request(self, flow: http.HTTPFlow) -> None:
         """Check a complete request before it leaves."""
-        if flow.request.pretty_host not in self._hosts:
-            return
-        matcher = self._matcher()
-        if matcher is None:
-            self._refuse(flow, 503, "no secrets are loaded, so nothing can be checked")
-            return
-        if not flow.request.raw_content:
+        if flow.request.pretty_host not in self._hosts or not flow.request.raw_content:
             return
         try:
             body = flow.request.content
@@ -144,7 +140,13 @@ class SecretFilter:
             self._refuse(flow, 400, "the body cannot be decoded, so it cannot be checked")
             return
         try:
-            cleaned, findings = matcher.body(body)
+            cleaned, findings = await self._check(body)
+        except NotLoaded:
+            self._refuse(flow, 503, NOT_LOADED)
+            return
+        except CheckFailed as error:
+            self._refuse(flow, 500, str(error))
+            return
         except Exception as error:  # mitmproxy would log it and let the request leave unchecked
             self._refuse(flow, 500, f"the check failed ({type(error).__name__})")
             return
@@ -157,21 +159,19 @@ class SecretFilter:
         if flow.response is not None:
             flow.response.stream = True
 
-    def websocket_message(self, flow: http.HTTPFlow) -> None:
+    async def websocket_message(self, flow: http.HTTPFlow) -> None:
         """Check each message to the provider."""
         if flow.websocket is None or flow.request.pretty_host not in self._hosts:
             return
         message = flow.websocket.messages[-1]
-        if not message.from_client:
-            return
-        matcher = self._matcher()
-        if matcher is None:
-            self._drop(flow, "no secrets are loaded")
+        if not message.from_client or not message.content:
             return
         try:
-            cleaned, findings = matcher.body(message.content)
+            cleaned, findings = await self._check(message.content)
         except Exception as error:
-            self._drop(flow, f"the check failed ({type(error).__name__})")
+            known = isinstance(error, CheckFailed)
+            reason = str(error) if known else f"the check failed ({type(error).__name__})"
+            self._drop(flow, message, NOT_LOADED if isinstance(error, NotLoaded) else reason)
             return
         self._record_findings(flow, findings)
         if findings.replaced and not self._report_only:

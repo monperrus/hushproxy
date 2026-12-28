@@ -11,6 +11,7 @@ from pathlib import Path
 
 RUNTIME = Path("/run/hushproxy")
 CONFIGURATION = Path("/etc/hushproxy")
+SECRETS_SOCKET = "/run/hushproxy-matcher/secrets.sock"
 SYSTEM_CERTIFICATES = Path("/etc/ssl/certs/ca-certificates.crt")
 PORT = 18900
 
@@ -69,10 +70,13 @@ def main(argv: list[str] | None = None) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     serving = commands.add_parser("serve", help="run the proxy (the system service does)")
     serving.add_argument("--port", type=int, default=PORT)
-    loading = commands.add_parser("load", help="supply it from the keyring (the user service does)")
+    commands.add_parser("match", help="hold the secrets and check uploads (a system service does)")
+    loading = commands.add_parser(
+        "load", help="supply the matcher from the keyring (the user service does)"
+    )
     status = commands.add_parser("status", help="whether it is up, and how many secrets it knows")
     for command in (loading, status):
-        command.add_argument("--socket", default=str(RUNTIME / "secrets.sock"))
+        command.add_argument("--socket", default=SECRETS_SOCKET)
     env = commands.add_parser("env", help="the environment of an agent, as shell exports")
     hosts = commands.add_parser("hosts", help="the decrypted hosts")
     for command in (status, env, hosts):
@@ -81,6 +85,12 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "serve":
         serve(args.port)
+    elif args.command == "match":
+        import asyncio
+
+        from hushproxy import _match
+
+        asyncio.run(_match.run())
     elif args.command == "load":
         from hushproxy._loader import run
 
@@ -103,13 +113,13 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _status(path: str, as_json: bool) -> int:
-    """0: requests are checked. 1: the proxy is down, or has no secrets yet."""
-    from hushproxy._loader import Proxy
+    """0: uploads are checked. 1: the matcher is down, or has no secrets yet."""
+    from hushproxy._loader import Link
 
     try:
-        proxy = Proxy(path)
-        answer = proxy.ask({})
-        proxy.close()
+        link = Link(path)
+        answer = link.ask({})
+        link.close()
     except OSError as error:
         answer = {"loaded": False, "error": str(error)}
     if as_json:
@@ -118,6 +128,9 @@ def _status(path: str, as_json: bool) -> int:
         print(f"down: {answer['error']}")
     else:
         mode = "report only" if answer.get("report_only") else "replacing"
-        state = "loaded" if answer["loaded"] else "waiting for the loader"
+        missing = [name for name, count in answer["sources"].items() if count is None]
+        state = f"waiting for {' and '.join(missing)}" if missing else "loaded"
         print(f"{state}, {mode}: {answer['known']} secrets, {answer['too_short']} too short")
+        for name, count in answer["sources"].items():
+            print(f"  {name}: {'nothing yet' if count is None else f'{count} values'}")
     return 0 if answer["loaded"] else 1

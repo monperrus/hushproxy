@@ -1,7 +1,7 @@
-"""Hand the secrets of the desktop keyring to the proxy, at once and at every change.
+"""Hand the secrets of the desktop keyring to the matcher, at once and at every change.
 
 Runs in the operator's session, the only place that can read the keyring. It keeps no copy on disk.
-The proxy forgets everything when it stops: the loader notices a restart and starts again.
+The matcher forgets everything when it stops: the loader notices a restart and starts again.
 """
 
 from __future__ import annotations
@@ -90,8 +90,8 @@ class SecretService:
         return True
 
 
-class Proxy:
-    """The proxy's end of the socket. It answers with counts, never with a value."""
+class Link:
+    """The operator's end of the matcher's socket. It answers with counts, never with a value."""
 
     def __init__(self, path: str) -> None:
         self._socket = socket.socket(socket.AF_UNIX)
@@ -105,7 +105,7 @@ class Proxy:
         self._file.flush()
         line = self._file.readline()
         if not line:
-            raise ConnectionError("the proxy closed the connection")
+            raise ConnectionError("the matcher closed the connection")
         answer: dict[str, Any] = json.loads(line)
         if "error" in answer:
             raise ConnectionError(answer["error"])
@@ -120,34 +120,34 @@ def _log(text: str) -> None:
     print(text, file=sys.stderr, flush=True)
 
 
-def serve_once(keyring: Keyring, proxy: Proxy, log: Callable[[str], None] = _log) -> None:
+def serve_once(keyring: Keyring, matcher: Link, log: Callable[[str], None] = _log) -> None:
     """Keep one connection supplied. Returns only by an exception."""
     sent: set[str] = set()
     known = -1
     while True:
         values = set(keyring.read())
-        answer = proxy.ask({"add": sorted(values - sent), "complete": True})
+        answer = matcher.ask({"add": sorted(values - sent), "complete": True})
         sent |= values
         if answer["known"] != known:
             known = answer["known"]
-            log(f"the proxy knows {known} secrets")
+            log(f"the matcher knows {known} secrets")
         read_at = time.monotonic()
         while not keyring.wait(HEARTBEAT):
-            proxy.ask({"add": []})  # notices a restarted proxy
+            matcher.ask({"add": []})  # notices a restarted matcher
             if time.monotonic() - read_at > FULL_READ:
                 break
 
 
 def run(path: str, connect: Callable[[], Keyring] = SecretService) -> None:
-    """Supply the proxy for ever, through its restarts and those of the keyring."""
+    """Supply the matcher for ever, through its restarts and those of the keyring."""
     last = ""
     while True:
         try:
-            proxy = Proxy(path)
+            matcher = Link(path)
             try:
-                serve_once(connect(), proxy)
+                serve_once(connect(), matcher)
             finally:
-                proxy.close()
+                matcher.close()
         except (OSError, KeyringError, ValueError) as error:
             text = f"{type(error).__name__}: {error}"
             if text != last:  # one line per problem, not one per attempt

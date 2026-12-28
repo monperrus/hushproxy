@@ -12,19 +12,27 @@ report-only mode.
 ## How it works
 
 ```
-keyring ──> loader (your session) ──socket, add only──> proxy (its own user) ──> model provider
-                                                          ^
-agent, with HTTPS_PROXY ──────────────────────────────────┘
+keyring ──> loader (your session) ──add only──┐
+OpenBao ──> unambient's broker ───────────────┴─> matcher (secrets, no network)
+                                                     ^ │
+                                              upload │ v cleaned upload
+agent, with HTTPS_PROXY ────────────────────────> proxy (network, no secrets) ──> model provider
 ```
 
 - **The proxy** is mitmproxy with an add-on, running as system user `hushproxy`. Agents trust its certificate, so
-  the key must be out of their reach. That certificate is limited to the listed hosts.
+  the key must be out of their reach. That certificate is limited to the listed hosts. It never holds the set of
+  secrets: a bug in its TLS or HTTP code exposes the uploads that pass, not all your passwords.
+- **The matcher**, another system user, holds the secrets and has no network. The proxy sends it each upload and gets
+  it back cleaned. No answer, no upload.
 - **The loader** runs in your session, the only place that can read the keyring (Secret Service: GNOME Keyring, oo7,
   KeePassXC). It hands over all values at once, then again at each change of the keyring, within a second.
-- **The socket only adds.** No request returns, removes or excludes a value, so an agent can neither read the secrets
-  there nor switch the protection off. Exclusions are in `/etc/hushproxy/exclude`, which only root writes.
-- **Nothing is written to disk**: the proxy holds the values in memory, without swap or core dump. After a restart
-  it refuses requests until the loader has handed over a complete set. A locked keyring is not a complete set.
+- **OpenBao** is optional, through [unambient](https://github.com/monperrus/unambient): add `openbao` to
+  `/etc/hushproxy/sources` and approve once with `unambient grant-all hushproxy-matcher.service`. New items are known
+  within 10 seconds, and the old versions that OpenBao keeps are known too.
+- **The loader's socket only adds.** No request returns, removes or excludes a value, so an agent can neither read the
+  secrets there nor switch the protection off. Exclusions are in `/etc/hushproxy/exclude`, which only root writes.
+- **Nothing is written to disk**: the matcher holds the values in memory, without swap or core dump. After a restart,
+  uploads are refused until each source has handed over all it has. A locked keyring has not.
 
 ## Install
 
@@ -38,7 +46,7 @@ Add `--dry-run` to see what it would do. A first install is report-only: it logs
 and changes nothing. To start replacing, remove `/etc/hushproxy/report-only` and restart `hushproxy.service`.
 
 ```
-hushproxy status            # loaded, report only: 330 secrets, 16 too short
+hushproxy status            # loaded, report only: 330 secrets, 16 too short, and the count per source
 eval "$(hushproxy env)"     # this shell's agents now go through the proxy
 ```
 
@@ -55,7 +63,7 @@ per line, and restart `hushproxy.service`.
 - The exact secret values, also JSON-escaped, URL-encoded, in hex and in base64.
 - Tokens with an unmistakable prefix (`ghp_`, `sk-ant-`, private key blocks...), even unknown ones.
 
-It fails closed: without loaded secrets, or when a body cannot be decompressed, the request is refused.
+It fails closed: without loaded secrets, or when a body cannot be decompressed, an upload is refused.
 
 ## The marker
 

@@ -1,0 +1,40 @@
+# Holds the secrets, in memory only (no core dump, no swap), and checks what the proxy sends it.
+[Unit]
+Description=hushproxy matcher: holds the secrets, without network
+After=unambientd.service
+PartOf=hushproxy.service
+
+[Service]
+User=hushproxy-matcher
+Group=hushproxy-matcher
+Environment=HUSHPROXY_OPERATOR_UID=@OPERATOR_UID@
+Environment=HUSHPROXY_PROXY_UID=@PROXY_UID@
+ExecStart=/opt/hushproxy/venv/bin/python -I -m hushproxy match
+Restart=always
+RestartSec=1
+RuntimeDirectory=hushproxy-matcher
+RuntimeDirectoryMode=0755
+StateDirectory=hushproxy-matcher
+StateDirectoryMode=0700
+ConfigurationDirectory=hushproxy
+LimitCORE=0
+MemorySwapMax=0
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectProc=invisible
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target

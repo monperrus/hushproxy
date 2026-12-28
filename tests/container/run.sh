@@ -31,27 +31,34 @@ install=(bash /tmp/install.sh install --checkout /x --commit c --operator op)
 [ ! -e /opt/hushproxy ] || fail "the dry run wrote files"
 code=0
 "${install[@]}" > /tmp/first 2>&1 || code=$?
-grep -q "no secrets after" /tmp/first || { cat /tmp/first; fail "first install, exit $code"; }
+grep -q "not all secrets after" /tmp/first || { cat /tmp/first; fail "first install, exit $code"; }
 
-for name in run lib log; do
-  install -d -o hushproxy -m 0755 "/$([ $name = run ] || echo var/)$name/hushproxy"
-done
-runuser -u hushproxy -- env HUSHPROXY_OPERATOR_UID=1500 RUNTIME_DIRECTORY=/run/hushproxy \
+install -d -o hushproxy -m 0755 /run/hushproxy /var/lib/hushproxy /var/log/hushproxy
+install -d -o hushproxy-matcher -m 0755 /run/hushproxy-matcher /var/lib/hushproxy-matcher
+runuser -u hushproxy-matcher -- env HUSHPROXY_OPERATOR_UID=1500 HUSHPROXY_PROXY_UID="$(id -u hushproxy)" \
+  RUNTIME_DIRECTORY=/run/hushproxy-matcher STATE_DIRECTORY=/var/lib/hushproxy-matcher \
+  CONFIGURATION_DIRECTORY=/etc/hushproxy /opt/hushproxy/venv/bin/python -I -m hushproxy match &
+runuser -u hushproxy -- env RUNTIME_DIRECTORY=/run/hushproxy \
   STATE_DIRECTORY=/var/lib/hushproxy LOGS_DIRECTORY=/var/log/hushproxy \
   CONFIGURATION_DIRECTORY=/etc/hushproxy /opt/hushproxy/venv/bin/python -I -m hushproxy serve &
 for _ in $(seq 100); do
-  if [ -S /run/hushproxy/secrets.sock ]; then break; fi
+  if [ -S /run/hushproxy-matcher/secrets.sock ] && [ -e /var/lib/hushproxy/mitmproxy-ca.pem ]; then break; fi
   sleep 0.1
 done
 sleep 0.3
 runuser -u op -- /opt/hushproxy/venv/bin/python -I -c '
-from hushproxy._loader import Proxy
-Proxy("/run/hushproxy/secrets.sock").ask({"add": ["Zq8vT2mLx9Rw4KpN7sYb"], "complete": True})'
+from hushproxy._loader import Link
+Link("/run/hushproxy-matcher/secrets.sock").ask({"add": ["Zq8vT2mLx9Rw4KpN7sYb"], "complete": True})'
+touch /var/lib/hushproxy/marker.key # as the one-process version left it
 "${install[@]}" > /tmp/second 2>&1 || { cat /tmp/second; fail "second install"; }
 grep -q "loaded, report only: 1 secrets" /tmp/second || { cat /tmp/second; fail "status"; }
-if runuser -u op -- cat /var/lib/hushproxy/mitmproxy-ca.pem > /dev/null 2>&1; then fail "the operator reads the key"; fi
+for key in /var/lib/hushproxy/mitmproxy-ca.pem /var/lib/hushproxy-matcher/marker.key; do
+  [ -s "$key" ] || fail "no $key"
+  if runuser -u op -- cat "$key" > /dev/null 2>&1; then fail "the operator reads $key"; fi
+done
+[ ! -e /var/lib/hushproxy/marker.key ] || fail "the key of the one-process version is left"
 [ -z "$(find /opt/hushproxy ! -type l \( ! -user root -o -perm /022 \))" ] || fail "writable by others in /opt"
-kill %1
+kill %1 %2
 bash /tmp/install.sh uninstall --operator op > /dev/null
 left=$(find /opt /etc /var /run /usr/local -xdev -name '*hushproxy*')
 [ -z "$left" ] || fail "left after uninstall: $left"

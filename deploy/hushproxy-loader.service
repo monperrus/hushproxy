@@ -1,6 +1,6 @@
-# In the operator's session: hands the keyring's secrets to the proxy.
+# In the operator's session: hands the keyring's secrets to the matcher.
 [Unit]
-Description=hushproxy loader: keyring to proxy
+Description=hushproxy loader: keyring to matcher
 ConditionUser=@OPERATOR_UID@
 
 [Service]

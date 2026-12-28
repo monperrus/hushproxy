@@ -1,0 +1,5 @@
+# Where the secrets come from, one per line. Uploads are refused until each has handed over all it has.
+#   keyring   the operator's Secret Service, through hushproxy-loader.service in their session
+#   openbao   unambient's broker, after: unambient grant-all hushproxy-matcher.service
+# Restart hushproxy.service after a change.
+keyring
