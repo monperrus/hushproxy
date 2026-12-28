@@ -1,7 +1,6 @@
 # Holds the secrets, in memory only (no core dump, no swap), and checks what the proxy sends it.
 [Unit]
 Description=hushproxy matcher: holds the secrets, without network
-After=unambientd.service
 PartOf=hushproxy.service
 
 [Service]

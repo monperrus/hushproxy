@@ -12,7 +12,6 @@
 #   /opt/hushproxy/COMMIT                     what is installed
 #   /etc/hushproxy/exclude                    fingerprints of keyring values that are no secrets
 #   /etc/hushproxy/hosts                      providers to check besides the built-in ones
-#   /etc/hushproxy/sources                    where the secrets come from: keyring, openbao
 #   /etc/hushproxy/report-only                while it exists, nothing is changed, only logged
 #   /etc/systemd/system/hushproxy.service     the proxy, as system user hushproxy, on 127.0.0.1:18900
 #   /etc/systemd/system/hushproxy-matcher.service  the holder of the secrets: another user, no network
@@ -96,11 +95,10 @@ act /opt/hushproxy/venv.new/bin/python -I -m hushproxy hosts
 if [ -d /opt/hushproxy/venv ]; then act mv /opt/hushproxy/venv /opt/hushproxy/venv.old; else act touch /etc/hushproxy/report-only; fi
 act mv /opt/hushproxy/venv.new /opt/hushproxy/venv
 act rm -rf -- /opt/hushproxy/venv.old
-act touch /etc/hushproxy/exclude /etc/hushproxy/hosts /etc/hushproxy/sources
-act chmod 0644 /etc/hushproxy/exclude /etc/hushproxy/hosts /etc/hushproxy/sources # the operator may have written them under a stricter umask
+act touch /etc/hushproxy/exclude /etc/hushproxy/hosts
+act chmod 0644 /etc/hushproxy/exclude /etc/hushproxy/hosts # the operator may have written them under a stricter umask
 if [ ! -s /etc/hushproxy/exclude ]; then act install -m 0644 "$TMP/deploy/exclude" /etc/hushproxy/exclude; fi
 
-if [ ! -s /etc/hushproxy/sources ]; then act install -m 0644 "$TMP/deploy/sources" /etc/hushproxy/sources; fi
 # until 2026-12-28 the proxy held the secrets and this key itself
 act rm -f -- /var/lib/hushproxy/marker.key
 

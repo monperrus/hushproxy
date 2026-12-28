@@ -9,8 +9,7 @@ from pathlib import Path
 
 from hushproxy._ca import write_private
 from hushproxy._check import answer
-from hushproxy._openbao import SOCKET, follow
-from hushproxy._store import SOURCES, SecretStore, listen
+from hushproxy._store import SecretStore, listen
 
 
 def read_lines(path: Path) -> list[str]:
@@ -21,15 +20,6 @@ def read_lines(path: Path) -> list[str]:
     return [line for line in lines if line]
 
 
-def read_sources(path: Path) -> list[str]:
-    """Where the secrets come from. Nothing passes before each has handed over all it has."""
-    sources = read_lines(path) or ["keyring"]
-    unknown = set(sources) - set(SOURCES)
-    if unknown:
-        raise ValueError(f"{path}: not a source: {', '.join(sorted(unknown))}")
-    return sources
-
-
 async def run() -> None:
     """Serve for ever, with the directories that systemd made."""
     state = Path(os.environ["STATE_DIRECTORY"])
@@ -38,8 +28,7 @@ async def run() -> None:
     key_file = state / "marker.key"
     if not key_file.exists():
         write_private(key_file, secrets.token_bytes(32))
-    sources = read_sources(config / "sources")
-    store = SecretStore(key_file.read_bytes(), read_lines(config / "exclude"), sources)
+    store = SecretStore(key_file.read_bytes(), read_lines(config / "exclude"))
     extra = {"report_only": (config / "report-only").exists()}
     operator = int(os.environ["HUSHPROXY_OPERATOR_UID"])
     proxy = int(os.environ["HUSHPROXY_PROXY_UID"])
@@ -50,6 +39,3 @@ async def run() -> None:
     async with asyncio.TaskGroup() as group:
         for server in servers:
             group.create_task(server.serve_forever())
-        if "openbao" in sources:
-            broker = Path(os.environ.get("HUSHPROXY_BROKER_SOCKET", SOCKET))
-            group.create_task(follow(store, broker))

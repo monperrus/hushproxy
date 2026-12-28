@@ -21,12 +21,11 @@ from hushproxy._addon import HOSTS
 from hushproxy._ca import ensure_ca
 from hushproxy._check import Checker, CheckFailed, NotLoaded, answer
 from hushproxy._loader import KeyringError, Link, run
-from hushproxy._match import read_lines, read_sources
+from hushproxy._match import read_lines
 from hushproxy._matcher import Findings, Matcher, fingerprint
 from hushproxy._store import SecretStore, listen
 
 FIRST, SECOND = "Zq8vT2mLx9Rw4KpN7sYb", "Jd3Hf6Gc1VaQe5UtWk0P"
-THIRD, FOURTH = "Bn7Xc2Mq9Ls4Dw8Rf3Tj", "Gy5Pk1Vz6Hb0Nu8Ea2Sx"
 KEY = b"k" * 32
 
 
@@ -56,67 +55,17 @@ def eventually(condition: object, seconds: float = 10) -> bool:
     return False
 
 
-class Broker:
-    """unambient's broker: one Varlink call, served from a thread."""
-
-    def __init__(self, path: Path) -> None:
-        self.path, self.values, self.generation = path, [THIRD], 0
-        self.refuse = False
-        self.start()
-
-    def start(self) -> None:
-        self.path.unlink(missing_ok=True)
-        self.listener = socket.socket(socket.AF_UNIX)
-        self.listener.bind(str(self.path))
-        self.listener.listen()
-        threading.Thread(target=self.serve, args=(self.listener,), daemon=True).start()
-
-    def stop(self) -> None:
-        self.listener.shutdown(socket.SHUT_RDWR)
-        self.listener.close()
-        self.path.unlink()
-
-    def serve(self, listener: socket.socket) -> None:
-        while True:
-            try:
-                connection, _ = listener.accept()
-            except OSError:
-                return
-            with connection:
-                request = json.loads(connection.recv(9999)[:-1])
-                assert request["method"] == "org.unambient.Trust.GetAllForService"
-                same = request["parameters"]["since"] == str(self.generation)
-                items = [
-                    {"service": "s", "name": str(i), "values": [v]}
-                    for i, v in enumerate(self.values)
-                ]
-                reply: dict[str, object] = {
-                    "parameters": {
-                        "generation": str(self.generation),
-                        "items": None if same else items,
-                    }
-                }
-                if self.refuse:
-                    reply = {
-                        "error": "org.unambient.Trust.Refused",
-                        "parameters": {"message": "no"},
-                    }
-                connection.sendall(json.dumps(reply).encode() + b"\0")
-
-
 class Daemon:
     """`hushproxy match` and `hushproxy serve`, with the directories systemd would make."""
 
-    def __init__(self, tmp: Path, operator: int | None = None, sources: str = "keyring") -> None:
+    def __init__(self, tmp: Path, operator: int | None = None) -> None:
         self.tmp = tmp
         me = str(os.getuid())
         common = {**os.environ, "HUSHPROXY_PROXY_UID": me}
         common["HUSHPROXY_OPERATOR_UID"] = me if operator is None else str(operator)
         common["HUSHPROXY_CHECK_SOCKET"] = str(tmp / "match-RUNTIME" / "check.sock")
-        common["HUSHPROXY_BROKER_SOCKET"] = str(tmp / "broker.sock")
         common["CONFIGURATION_DIRECTORY"] = str(tmp / "CONFIGURATION")
         (tmp / "CONFIGURATION").mkdir(exist_ok=True)
-        (tmp / "CONFIGURATION" / "sources").write_text(sources)
         self.environment = {}
         for command in ("match", "serve"):
             self.environment[command] = dict(common)
@@ -236,35 +185,6 @@ def test_the_proxy_process_never_holds_the_secrets(daemon: Daemon) -> None:
     for path in daemon.tmp.rglob("*"):
         if path.is_file():
             assert FIRST.encode() not in path.read_bytes()
-
-
-def test_openbao_is_followed(tmp_path: Path) -> None:
-    broker = Broker(tmp_path / "broker.sock")
-    broker.refuse = True
-    daemon = Daemon(tmp_path, sources="keyring\nopenbao\n")
-    try:
-        link = Link(daemon.socket)
-        assert link.ask({"add": [FIRST], "complete": True})["loaded"] is False
-        broker.refuse = False
-        assert eventually(lambda: link.ask({})["loaded"])
-        assert link.ask({})["sources"] == {"keyring": 1, "openbao": 1}
-        broker.values, broker.generation = [THIRD, FOURTH], 1
-        assert eventually(lambda: link.ask({})["known"] == 3)
-        broker.stop()
-        time.sleep(6)
-        assert link.ask({})["loaded"] is True and link.ask({})["known"] == 3
-    finally:
-        daemon.stop_all()
-
-
-def test_sources_file(tmp_path: Path) -> None:
-    file = tmp_path / "sources"
-    assert read_sources(file) == ["keyring"]
-    file.write_text("# mine\nopenbao\n")
-    assert read_sources(file) == ["openbao"]
-    file.write_text("opnebao")
-    with pytest.raises(ValueError, match="not a source: opnebao"):
-        read_sources(file)
 
 
 def test_the_check_socket(tmp_path: Path) -> None:

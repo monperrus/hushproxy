@@ -128,9 +128,6 @@ def _status(path: str, as_json: bool) -> int:
         print(f"down: {answer['error']}")
     else:
         mode = "report only" if answer.get("report_only") else "replacing"
-        missing = [name for name, count in answer["sources"].items() if count is None]
-        state = f"waiting for {' and '.join(missing)}" if missing else "loaded"
+        state = "loaded" if answer["loaded"] else "waiting for the loader"
         print(f"{state}, {mode}: {answer['known']} secrets, {answer['too_short']} too short")
-        for name, count in answer["sources"].items():
-            print(f"  {name}: {'nothing yet' if count is None else f'{count} values'}")
     return 0 if answer["loaded"] else 1
