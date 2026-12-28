@@ -1,6 +1,6 @@
 """The mitmproxy add-on: rewrites uploads to the providers, and refuses what it cannot check.
 
-    mitmdump -s prompt_secret_proxy/_addon.py --allow-hosts "$(prompt-secret-proxy hosts)"
+    mitmdump -s hushproxy/_addon.py --allow-hosts "$(hushproxy hosts)"
 
 Hosts outside HOSTS are tunnelled by `--allow-hosts`, never decrypted.
 """
@@ -16,7 +16,7 @@ from typing import Any, TextIO
 
 from mitmproxy import http
 
-from prompt_secret_proxy._matcher import Findings, Matcher
+from hushproxy._matcher import Findings, Matcher
 
 # the model providers, and where their harnesses send telemetry
 HOSTS = (
@@ -87,7 +87,7 @@ class SecretFilter:
 
     def _refuse(self, flow: http.HTTPFlow, status: int, reason: str) -> None:
         self._record(flow, "refused", reason=reason)
-        error = {"type": "invalid_request_error", "message": f"prompt-secret-proxy: {reason}"}
+        error = {"type": "invalid_request_error", "message": f"hushproxy: {reason}"}
         flow.response = http.Response.make(
             status,
             json.dumps({"type": "error", "error": error}),

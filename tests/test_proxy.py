@@ -19,16 +19,16 @@ from pathlib import Path
 import pytest
 import websockets
 
-from prompt_secret_proxy._addon import HOSTS, allow_hosts
-from prompt_secret_proxy._matcher import Matcher, fingerprint
+from hushproxy._addon import HOSTS, allow_hosts
+from hushproxy._matcher import Matcher, fingerprint
 
 TOKEN = "Zq8vT2mLx9Rw4KpN7sYb"
 KEY = b"k" * 32
 MARKER = Matcher([TOKEN], KEY).marker(TOKEN)
 
 SCRIPT = """
-import prompt_secret_proxy._addon as addon
-from prompt_secret_proxy._matcher import Matcher
+import hushproxy._addon as addon
+from hushproxy._matcher import Matcher
 addon.HOSTS = ("127.0.0.1",)
 loaded = Matcher([{token!r}], {key!r}) if {loaded} else None
 if {broken}:

@@ -3,7 +3,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "prompt-secret-proxy"
+name = "hushproxy"
 version = "0.1.0"
 description = "A local proxy that replaces known secrets in what coding agents upload to model providers"
 readme = "README.md"
@@ -15,10 +15,10 @@ dependencies = ["mitmproxy>=12", "pyahocorasick>=2.2"]
 dev = ["pytest", "pytest-cov", "mypy", "ruff", "websockets"]
 
 [project.scripts]
-prompt-secret-proxy = "prompt_secret_proxy._cli:main"
+hushproxy = "hushproxy._cli:main"
 
 [tool.hatch.build.targets.wheel]
-packages = ["prompt_secret_proxy"]
+packages = ["hushproxy"]
 
 [tool.ruff]
 line-length = 100

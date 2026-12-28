@@ -1,4 +1,4 @@
-# prompt-secret-proxy
+# hushproxy
 
 A local HTTPS proxy that replaces known secrets in what coding agents upload to model providers.
 
@@ -11,7 +11,7 @@ installer yet, so it cannot protect real sessions.**
 
 ## What it checks
 
-Every upload to a listed provider (`HOSTS` in `prompt_secret_proxy/_addon.py`): request bodies and WebSocket
+Every upload to a listed provider (`HOSTS` in `hushproxy/_addon.py`): request bodies and WebSocket
 messages, on every path. Model requests are not the only way out: Claude Code's Remote Control uploads the
 conversation separately. Other hosts are tunnelled and never decrypted.
 
@@ -38,7 +38,7 @@ the SHA-256 fingerprint of the secret, never to its value.
 ```
 uv venv && uv pip install -e '.[dev]'
 .venv/bin/python -m pytest
-.venv/bin/ruff check . && .venv/bin/ruff format --check . && .venv/bin/mypy prompt_secret_proxy
+.venv/bin/ruff check . && .venv/bin/ruff format --check . && .venv/bin/mypy hushproxy
 ```
 
 License: MIT.

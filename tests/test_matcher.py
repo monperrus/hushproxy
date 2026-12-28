@@ -11,7 +11,7 @@ from urllib.parse import quote
 
 import pytest
 
-from prompt_secret_proxy._matcher import Matcher, fingerprint
+from hushproxy._matcher import Matcher, fingerprint
 
 KEY = b"k" * 32
 TOKEN = "Zq8vT2mLx9Rw4KpN7sYb"  # made up, looks generated

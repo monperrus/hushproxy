@@ -16,5 +16,5 @@ jobs:
       - run: pip install -e '.[dev]'
       - run: ruff check .
       - run: ruff format --check .
-      - run: mypy prompt_secret_proxy
+      - run: mypy hushproxy
       - run: pytest
