@@ -35,10 +35,10 @@ class FakeKeyring:
         self.locked = False
         self.changed = threading.Event()
 
-    def read(self) -> list[str]:
+    def read(self) -> dict[str, set[str]]:
         if self.locked:
             raise KeyringError("locked")
-        return list(self.values)
+        return {value: {f"item {i}"} for i, value in enumerate(self.values)}
 
     def wait(self, seconds: float) -> bool:
         changed = self.changed.wait(0.05)
@@ -245,6 +245,7 @@ def ask_raw(store: SecretStore, tmp: Path, lines: list[bytes]) -> list[dict[str,
 def test_bad_requests_change_nothing_and_quote_nothing(tmp_path: Path) -> None:
     store = SecretStore(KEY)
     bad = [b'{"add": ["' + FIRST.encode(), b"[1]", b'{"add": [1]}', b'{"add": 5}', b'"x"']
+    bad += [b'{"names": [1]}', b'{"names": {"a": [1]}}', b'{"names": {"a": 1}}']
     answers = ask_raw(store, tmp_path, bad)
     assert all("error" in answer for answer in answers)
     assert FIRST not in json.dumps(answers)

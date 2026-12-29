@@ -15,8 +15,8 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
-from hushproxy._loader import check_values
-from hushproxy._matcher import Matcher
+from hushproxy._loader import check_names, check_values
+from hushproxy._matcher import Matcher, fingerprint
 from hushproxy._recogniser import Recogniser
 
 MAX_REQUEST = 32 << 20
@@ -31,13 +31,17 @@ class SecretStore:
         self._key = key
         self._excluded = frozenset(excluded)
         self._values: set[str] = set()
+        self._names: dict[str, set[str]] = {}
         self._complete = False
         self._openbao = openbao
         self._recogniser: Recogniser | None = None
         self._matcher = Matcher([], key)
 
-    def add(self, values: list[str], complete: bool) -> None:
-        """Learn new values. `complete`: the whole keyring has now been sent."""
+    def add(
+        self, values: list[str], complete: bool, names: dict[str, list[str]] | None = None
+    ) -> None:
+        """Learn new values. `complete`: the whole keyring has now been sent. `names`: what the
+        keyring calls a value."""
         merged = self._values.union(values)
         if len(merged) > MAX_SECRETS:
             raise ValueError(f"more than {MAX_SECRETS} secrets")
@@ -45,8 +49,21 @@ class SecretStore:
             self._matcher = Matcher(merged, self._key, self._excluded)
             self._matcher.recogniser = self._recogniser
             self._values = merged
+        for value, called in (names or {}).items():
+            if value in self._values:
+                self._names.setdefault(value.strip(), set()).update(called)
         if complete and self._matcher.known:
             self._complete = True
+
+    def describe(self, found: str) -> tuple[str, list[str]]:
+        """The fingerprint and the names of what the matcher found: a value, or the label of an
+        item it recognised. The matcher strips a value, its fingerprint is that of the original."""
+        if found.startswith("openbao:") and found not in self._values:
+            return found, [found]
+        original = found
+        if found not in self._values:
+            original = next((v for v in self._values if v.strip() == found), found)
+        return fingerprint(original), sorted(self._names.get(found, ()))
 
     def recognise(self, recogniser: Recogniser) -> None:
         """Replace what is known of the broker's items."""
@@ -94,7 +111,8 @@ async def listen(
                 try:
                     request = json.loads(line)
                     added = check_values(request.get("add", []))
-                    store.add(added, request.get("complete") is True)
+                    names = check_names(request.get("names", {}))
+                    store.add(added, request.get("complete") is True, names)
                     answer = store.status() | (extra or {})
                 except (ValueError, AttributeError, TypeError) as error:
                     # the message of a JSON error does not quote the text

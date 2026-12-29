@@ -180,7 +180,13 @@ class Matcher:
             return {}
         return {form: f"openbao:{item}" for form, item in self.recogniser.find(text).items()}
 
-    def _spans(self, text: str, recognised: dict[str, str]) -> list[tuple[int, int, str]]:
+    def known_spans(self, text: str) -> list[tuple[int, int, str]]:
+        """Where a secret that is known or recognised is, without the unknown tokens of a format."""
+        return self._spans(text, self._recognised(text), formats=False)
+
+    def _spans(
+        self, text: str, recognised: dict[str, str], formats: bool = True
+    ) -> list[tuple[int, int, str]]:
         """The non-overlapping matches, the longest first where several start together."""
         found: list[tuple[int, int, str]] = []
         for form, label in recognised.items():
@@ -192,6 +198,8 @@ class Matcher:
         for last, (length, value, alone) in known:
             start, end = last - length + 1, last + 1
             if value is None:
+                if not formats:
+                    continue
                 match = FORMATS[text[start:end]].match(text, start)
                 before = text[start - 1 : start]
                 if match is None or (before.isalnum() and text[start] != "-"):  # a longer word

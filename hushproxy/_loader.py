@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import socket
+import subprocess
 import sys
 import time
 from collections.abc import Callable, Iterable
@@ -16,13 +17,19 @@ from typing import Any, Protocol
 from jeepney import DBusAddress, MatchRule, MessageType, Properties, message_bus, new_method_call
 from jeepney.io.blocking import DBusConnection, open_dbus_connection
 
+from hushproxy import _networkmanager
+
 NAME = "org.freedesktop.secrets"
 SERVICE = DBusAddress("/org/freedesktop/secrets", NAME, "org.freedesktop.Secret.Service")
 COLLECTION = "org.freedesktop.Secret.Collection"
+ITEM = "org.freedesktop.Secret.Item"
 # An item with this attribute is a placeholder, not a credential.
 NOT_SECRET = [{"not-secret": value} for value in ("true", "1", "yes")]
 HEARTBEAT = 5.0
 FULL_READ = 300.0
+NETWORKMANAGER_READ = 3600.0
+
+Secrets = dict[str, set[str]]  # each value, with what the keyring calls it
 
 
 class KeyringError(Exception):
@@ -32,7 +39,7 @@ class KeyringError(Exception):
 class Keyring(Protocol):
     """Where the secrets come from."""
 
-    def read(self) -> list[str]: ...
+    def read(self) -> Secrets: ...
 
     def wait(self, seconds: float) -> bool: ...
 
@@ -46,6 +53,9 @@ class SecretService:
         self._bus.send_and_get_reply(message_bus.AddMatch(rule))
         self._changes = self._bus.filter(rule, bufsize=1000)
         self._queue = self._changes.__enter__()
+        self._labels: dict[str, str] = {}
+        self._network: Secrets = {}
+        self._network_due = 0.0
         self._session = self._call("OpenSession", "sv", ("plain", ("s", "")))[1]
 
     def _reply(self, message: Any) -> Any:
@@ -60,8 +70,28 @@ class SecretService:
     def _property(self, path: str, interface: str, name: str) -> Any:
         return self._reply(Properties(DBusAddress(path, NAME, interface)).get(name))[0][1]
 
-    def read(self) -> list[str]:
-        """Every text secret of the unlocked collections, in one call whatever their number."""
+    def _label(self, path: str) -> str:
+        """The item's name, asked once: a new name of an old item is of no use."""
+        if path not in self._labels:
+            try:
+                self._labels[path] = str(self._property(path, ITEM, "Label"))
+            except KeyringError:  # deleted since
+                return ""
+        return self._labels[path]
+
+    def _networkmanager(self) -> Secrets:
+        """Those of the last hour. Without an answer, those known before: uploads do not wait."""
+        if time.monotonic() >= self._network_due:
+            try:
+                self._network = _networkmanager.read()
+            except (OSError, subprocess.SubprocessError) as error:
+                _log(f"NetworkManager: {type(error).__name__}")
+            self._network_due = time.monotonic() + NETWORKMANAGER_READ
+        return self._network
+
+    def read(self) -> Secrets:
+        """Every text secret of the unlocked collections, in one call whatever their number, and
+        those of NetworkManager."""
         self._queue.clear()  # what changed until now is read below
         default = self._call("ReadAlias", "s", ("default",))[0]
         if default == "/" or self._property(default, COLLECTION, "Locked"):
@@ -73,12 +103,13 @@ class SecretService:
         for attributes in NOT_SECRET:
             items.difference_update(self._call("SearchItems", "a{ss}", (attributes,))[0])
         found = self._call("GetSecrets", "aoo", (sorted(items), self._session))[0]
-        values: list[str] = []
-        for _, _, raw, _ in found.values():
+        values: Secrets = {value: set(names) for value, names in self._networkmanager().items()}
+        for path, (_, _, raw, _) in found.items():
             try:
-                values.append(bytes(raw).decode())
+                value = bytes(raw).decode()
             except UnicodeDecodeError:
                 continue
+            values.setdefault(value, set()).update({self._label(path)} - {""})
         return values
 
     def wait(self, seconds: float) -> bool:
@@ -122,11 +153,12 @@ def _log(text: str) -> None:
 
 def serve_once(keyring: Keyring, matcher: Link, log: Callable[[str], None] = _log) -> None:
     """Keep one connection supplied. Returns only by an exception."""
-    sent: set[str] = set()
+    sent: Secrets = {}
     known = -1
     while True:
-        values = set(keyring.read())
-        answer = matcher.ask({"add": sorted(values - sent), "complete": True})
+        values = keyring.read()
+        new = {value: sorted(names) for value, names in values.items() if sent.get(value) != names}
+        answer = matcher.ask({"add": sorted(new), "names": new, "complete": True})
         sent |= values
         if answer["known"] != known:
             known = answer["known"]
@@ -162,3 +194,10 @@ def check_values(values: Iterable[Any]) -> list[str]:
     if not all(isinstance(value, str) for value in checked):
         raise ValueError("a value is not a text")
     return checked
+
+
+def check_names(names: Any) -> dict[str, list[str]]:
+    """The names of a request, refused as a whole when one is not a text."""
+    if not isinstance(names, dict):
+        raise TypeError("the names are not an object")
+    return {value: check_values(called) for value, called in names.items()}

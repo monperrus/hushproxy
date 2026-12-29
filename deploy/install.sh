@@ -13,6 +13,7 @@
 #   /etc/hushproxy/exclude                    fingerprints of keyring values that are no secrets
 #   /etc/hushproxy/hosts                      providers to check besides the built-in ones
 #   /etc/hushproxy/openbao                    yours to create: also recognise the secrets of OpenBao
+#   /etc/hushproxy/find                       yours to create: a leak scanner may ask what is in a text
 #   /etc/hushproxy/report-only                while it exists, nothing is changed, only logged
 #   /etc/systemd/system/hushproxy.service     the proxy, as system user hushproxy, on 127.0.0.1:18900
 #   /etc/systemd/system/hushproxy-matcher.service  the holder of the secrets: another user, no network

@@ -7,6 +7,7 @@ import os
 import secrets
 from pathlib import Path
 
+from hushproxy import _find
 from hushproxy._ca import write_private
 from hushproxy._check import answer
 from hushproxy._openbao import SOCKET, follow
@@ -31,13 +32,16 @@ async def run() -> None:
         write_private(key_file, secrets.token_bytes(32))
     openbao = (config / "openbao").exists()
     store = SecretStore(key_file.read_bytes(), read_lines(config / "exclude"), openbao)
-    extra = {"report_only": (config / "report-only").exists()}
+    finds = (config / "find").exists()
+    extra = {"report_only": (config / "report-only").exists(), "find": finds}
     operator = int(os.environ["HUSHPROXY_OPERATOR_UID"])
     proxy = int(os.environ["HUSHPROXY_PROXY_UID"])
     servers = [
         await listen(store, runtime / "secrets.sock", operator, extra),
         await answer(store.matcher, runtime / "check.sock", proxy),
     ]
+    if finds:
+        servers.append(await _find.listen(store, runtime / "find.sock", operator))
     async with asyncio.TaskGroup() as group:
         if openbao:
             broker = Path(os.environ.get("HUSHPROXY_BROKER_SOCKET", SOCKET))

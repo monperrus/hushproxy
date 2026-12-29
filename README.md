@@ -26,8 +26,10 @@ agent, with HTTPS_PROXY ──────────────────�
   it back cleaned. No answer, no upload.
 - **The loader** runs in your session, the only place that can read the keyring (Secret Service: GNOME Keyring, oo7,
   KeePassXC). It hands over all values at once, then again at each change of the keyring, within a second.
-- **The loader's socket only adds.** No request returns, removes or excludes a value, so an agent can neither read the
+- **The loader's socket only adds.** No request there returns, removes or excludes a value, so an agent can neither read the
   secrets there nor switch the protection off. Exclusions are in `/etc/hushproxy/exclude`, which only root writes.
+- **Names and Wi-Fi.** With each value goes what the keyring calls it. The loader also reads the Wi-Fi and VPN passwords of
+  NetworkManager, once an hour.
 - **OpenBao** is optional, through [unambient](https://github.com/monperrus/unambient). The matcher never gets those
   secrets, only salted hashes that let it recognise them in a text. See below.
 - **Nothing is written to disk**: the matcher holds the values in memory, without swap or core dump. After a restart,
@@ -70,6 +72,25 @@ hushproxy status            # openbao: 7 recognised, 2 too weak
   rest. That is useless against a generated value and fatal to a password someone chose, so values under 20
   characters, or that do not look generated, are left out: they are **too weak, and not protected**.
 - The log names such a secret `openbao:` and 12 hex digits: `printf %s SERVICE/NAME | sha256sum`.
+
+## Ask what is in a text
+
+For a program that scans old transcripts for leaks, without giving it your keyring. Root switches it on:
+
+```
+sudo touch /etc/hushproxy/find && sudo systemctl restart hushproxy
+```
+
+`/run/hushproxy-matcher/find.sock` then answers the operator: send the size of a text (8 bytes, big-endian, 4 MiB at
+most) and the text; get a line of JSON, as often as you like on one connection:
+
+```
+{"loaded": true, "known": 471, "found": [{"fingerprint": "3f9c1b7a2e4d", "names": ["OpenRouter"], "at": [[120, 193]]}]}
+```
+
+`at` holds byte offsets: the asker learns nothing that was not in its text. `fingerprint` is the start of the SHA-256 of
+the secret. **It lets the asker test guesses**, which matters for a password someone chose: a sandbox must keep this
+socket from agents.
 
 ## What it checks
 
